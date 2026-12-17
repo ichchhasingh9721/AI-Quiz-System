@@ -280,8 +280,18 @@
       await enterAuthenticatedApp();
       showToast(`Account created! Welcome to AI Quiz System, ${res.user.full_name}!`, 'success');
     } catch (err) {
-      setFieldError('signup-email', 'signup-email-error', err.message || 'Sign up failed.');
-      showToast(err.message || 'Could not create account', 'error');
+      const msg = err.message || 'Sign up failed.';
+      const lower = msg.toLowerCase();
+      if (lower.includes('match')) {
+        setFieldError('signup-confirm', 'signup-confirm-error', msg);
+      } else if (lower.includes('password')) {
+        setFieldError('signup-password', 'signup-password-error', msg);
+      } else if (lower.includes('name')) {
+        setFieldError('signup-name', 'signup-name-error', msg);
+      } else {
+        setFieldError('signup-email', 'signup-email-error', msg);
+      }
+      showToast(msg, 'error');
     } finally {
       submitBtn.disabled = false;
       submitBtn.textContent = 'Create Account';

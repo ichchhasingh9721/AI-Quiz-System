@@ -108,31 +108,40 @@ const server = http.createServer(async (req, res) => {
       if (!password || password.length < 6) {
         return sendJson(res, 400, { error: 'Password must be at least 6 characters long.' });
       }
-      if (confirmPassword && password !== confirmPassword) {
+      if (body.confirmPassword !== undefined && password !== confirmPassword) {
         return sendJson(res, 400, { error: 'Passwords do not match.' });
       }
 
-      const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+      const existing = db.prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)').get(email);
       if (existing) {
         return sendJson(res, 409, { error: 'An account with this email already exists. Please log in.' });
       }
 
       const passwordHash = hashPassword(password);
-      const insertUser = db.prepare('INSERT INTO users (email, password_hash) VALUES (?, ?)').run(email, passwordHash);
-      const userId = Number(insertUser.lastInsertRowid);
-
       const avatarUrl = `https://api.dicebear.com/7.x/bottts-neutral/svg?seed=${encodeURIComponent(fullName)}`;
-      db.prepare(`
-        INSERT INTO user_profiles (user_id, full_name, avatar_url, bio, role_title, institution)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `).run(
-        userId,
-        fullName,
-        avatarUrl,
-        'Passionate learner creating and taking quizzes with AI Quiz System.',
-        'Student & Quiz Creator',
-        'AI Quiz Academy'
-      );
+      let userId;
+
+      db.exec('BEGIN TRANSACTION');
+      try {
+        const insertUser = db.prepare('INSERT INTO users (email, password_hash) VALUES (?, ?)').run(email, passwordHash);
+        userId = Number(insertUser.lastInsertRowid);
+
+        db.prepare(`
+          INSERT INTO user_profiles (user_id, full_name, avatar_url, bio, role_title, institution)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(
+          userId,
+          fullName,
+          avatarUrl,
+          'Passionate learner creating and taking quizzes with AI Quiz System.',
+          'Student & Quiz Creator',
+          'AI Quiz Academy'
+        );
+        db.exec('COMMIT');
+      } catch (txErr) {
+        db.exec('ROLLBACK');
+        throw txErr;
+      }
 
       // Seed starter quizzes for the new user so their account has rich initial quizzes
       seedStarterQuizzesForUser(userId, false);

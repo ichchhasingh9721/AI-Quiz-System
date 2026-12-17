@@ -153,6 +153,38 @@ window.API = (function () {
     };
   }
 
+  const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  let resolvedApiBase = null;
+
+  function canUseLocalhostBackendFallback() {
+    const { protocol, hostname, port } = window.location;
+    if (protocol === 'file:') return true;
+    const isLocalHost = hostname === 'localhost' || hostname === '127.0.0.1';
+    return isLocalHost && port !== '3000';
+  }
+
+  async function parseJsonResponse(response) {
+    const rawText = await response.text();
+    if (!rawText) {
+      return { okJson: false, data: {} };
+    }
+    try {
+      return { okJson: true, data: JSON.parse(rawText) };
+    } catch {
+      return { okJson: false, data: { rawText } };
+    }
+  }
+
+  async function fetchApi(base, endpoint, options, headers) {
+    const url = base ? `${base}${endpoint}` : endpoint;
+    const response = await fetch(url, {
+      ...options,
+      headers
+    });
+    const parsed = await parseJsonResponse(response);
+    return { response, ...parsed };
+  }
+
   async function request(endpoint, options = {}) {
     const token = getToken();
     const headers = {
@@ -162,18 +194,51 @@ window.API = (function () {
     };
 
     try {
-      const response = await fetch(endpoint, {
-        ...options,
-        headers
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || `Request failed with status ${response.status}`);
+      // If opened via file:// or previously detected a static dev server (e.g., Live Server on :5500),
+      // target the Node.js backend directly when available, falling back to LocalStorage offline.
+      if (resolvedApiBase === 'local-fallback') {
+        return handleLocalFallback(endpoint, options);
       }
-      return data;
+
+      if (window.location.protocol === 'file:' && !resolvedApiBase) {
+        resolvedApiBase = 'http://localhost:3000';
+      }
+
+      let result = await fetchApi(resolvedApiBase, endpoint, options, headers);
+
+      // Static servers (e.g., VS Code Live Server on port 5500) reply to POST /api/* with 405
+      // and an empty/non-JSON body, which used to trigger Safari's SyntaxError:
+      // "The string did not match the expected pattern."
+      if (
+        !resolvedApiBase &&
+        canUseLocalhostBackendFallback() &&
+        (result.response.status === 405 || !result.okJson)
+      ) {
+        resolvedApiBase = 'http://localhost:3000';
+        result = await fetchApi(resolvedApiBase, endpoint, options, headers);
+      }
+
+      if (!result.okJson) {
+        if (!result.response.ok) {
+          throw new Error(`Request failed with status ${result.response.status}`);
+        }
+        throw new Error('Unexpected response from server. Please ensure the backend server is running.');
+      }
+
+      if (!result.response.ok) {
+        throw new Error(result.data.error || `Request failed with status ${result.response.status}`);
+      }
+      return result.data;
     } catch (err) {
-      // If it's a network error (e.g., opened via file:// without server), use local fallback
-      if (err.name === 'TypeError' || err.message.includes('Failed to fetch') || window.location.protocol === 'file:') {
+      const msg = (err && err.message) || '';
+      const isNetworkOrStaticFailure =
+        err.name === 'TypeError' ||
+        msg.includes('Failed to fetch') ||
+        msg.includes('Load failed') ||
+        msg.includes('NetworkError');
+
+      if (isNetworkOrStaticFailure) {
+        resolvedApiBase = 'local-fallback';
         return handleLocalFallback(endpoint, options);
       }
       throw err;
@@ -189,17 +254,33 @@ window.API = (function () {
     const activeUser = db.users.find((u) => u.id === activeUserId);
 
     if (endpoint === '/api/auth/signup' && method === 'POST') {
+      const fullName = (body.fullName || '').trim();
       const email = (body.email || '').trim().toLowerCase();
-      if (db.users.some((u) => u.email === email)) {
-        throw new Error('An account with this email already exists.');
+      const password = body.password || '';
+      const confirmPassword = body.confirmPassword;
+
+      if (!fullName || fullName.length < 2) {
+        throw new Error('Please enter your full name (at least 2 characters).');
+      }
+      if (!email || !EMAIL_REGEX.test(email)) {
+        throw new Error('Please enter a valid email address.');
+      }
+      if (!password || password.length < 6) {
+        throw new Error('Password must be at least 6 characters long.');
+      }
+      if (confirmPassword !== undefined && password !== confirmPassword) {
+        throw new Error('Passwords do not match.');
+      }
+      if (db.users.some((u) => (u.email || '').toLowerCase() === email)) {
+        throw new Error('An account with this email already exists. Please log in.');
       }
       const newUser = {
         id: Date.now(),
         email,
-        password: body.password,
+        password,
         created_at: new Date().toISOString(),
-        full_name: (body.fullName || 'User').trim(),
-        avatar_url: `https://api.dicebear.com/7.x/bottts-neutral/svg?seed=${encodeURIComponent(body.fullName || 'User')}`,
+        full_name: fullName,
+        avatar_url: `https://api.dicebear.com/7.x/bottts-neutral/svg?seed=${encodeURIComponent(fullName)}`,
         bio: 'Passionate learner creating and taking quizzes with AI Quiz System.',
         role_title: 'Student & Quiz Creator',
         institution: 'AI Quiz Academy'
