@@ -1,7 +1,3 @@
-<<<<<<< HEAD
-# AI-Quiz-System
-This is my project on AI quiz system.
-=======
 # AI Quiz System
 
 **“Learn. Create. Challenge Yourself.”**
@@ -74,4 +70,3 @@ Then open **http://localhost:3000** in your browser.
 - **Password**: `Ichchha123`
 *(Or click the **"Try Demo Account"** button on the Login page, or create a new account via **Sign Up**!)*
 
->>>>>>> a8082bd (BCA 5 Mini Project)
